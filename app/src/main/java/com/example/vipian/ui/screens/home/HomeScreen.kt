@@ -1,23 +1,81 @@
 package com.example.vipian.ui.screens.home
 
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import com.example.vipian.R
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.vipian.core.constants.Dimens
+import com.example.vipian.core.model.ConnectionState
+import com.example.vipian.ui.screens.home.components.ConnectionStatusText
+import com.example.vipian.ui.screens.home.components.IpInfoRow
+import com.example.vipian.ui.screens.home.components.VpnConnectButton
 
-/** Заглушка главного экрана; рабочее содержимое появится в следующей версии. */
+/** Главный экран: получает ViewModel и подписывается на её состояние. */
 @Composable
-fun HomeScreen(modifier: Modifier = Modifier) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            text = stringResource(R.string.stub_home),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground
+fun HomeScreen(
+    modifier: Modifier = Modifier,
+    viewModel: HomeViewModel = hiltViewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    HomeContent(
+        state = state,
+        onConnectClick = viewModel::onConnectClick,
+        onIpCardClick = viewModel::onIpCardClick,
+        onPingRefreshClick = viewModel::onPingRefreshClick,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun HomeContent(
+    state: HomeUiState,
+    onConnectClick: () -> Unit,
+    onIpCardClick: () -> Unit,
+    onPingRefreshClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            VpnConnectButton(
+                connectionState = state.connectionState,
+                onClick = onConnectClick,
+                enabled = state.isAuthorized
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.SpacingL))
+
+            ConnectionStatusText(connectionState = state.connectionState)
+        }
+
+        IpInfoRow(
+            ipAddress = state.ipAddress,
+            isIpLoading = state.isIpLoading,
+            pingMs = state.pingMs,
+            isPingLoading = state.isPingLoading,
+            isPingVisible = state.isPingVisible,
+            canRefreshPing = state.connectionState == ConnectionState.CONNECTED,
+            onCardClick = onIpCardClick,
+            onRefreshPingClick = onPingRefreshClick,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(bottom = Dimens.SpacingM)
         )
     }
 }

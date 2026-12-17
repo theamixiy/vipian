@@ -8,6 +8,7 @@ package com.example.vipian.core.constants
 object AnimationConstants {
     const val THEME_SWITCH_MS = 300
     const val CONNECT_BUTTON_MS = 500
-    const val PULSE_MS = 1800   // один «вдох» пульсации кнопки
+    const val PULSE_MS = 3200   // один «вдох» пульсации кнопки
+    const val SPIN_MS = 900     // один полный оборот значка обновления пинга
     const val FADE_MS = 250
 }
