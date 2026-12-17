@@ -14,7 +14,8 @@ class XrayConfigBuilder @Inject constructor() {
         }
 
         val root = JSONObject()
-        root.put("log", JSONObject().put("loglevel", "warning"))
+        // Журнал подключений отключаем: он засоряет Logcat и раскрывает адреса
+        root.put("log", JSONObject().put("access", "none").put("loglevel", "warning"))
         root.put("stats", JSONObject())
         root.put(
             "policy",

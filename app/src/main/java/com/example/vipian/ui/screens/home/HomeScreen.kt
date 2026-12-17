@@ -27,9 +27,17 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+    val requestConnect = rememberVpnPermissionRequest(onReady = viewModel::onConnectClick)
+
     HomeContent(
         state = state,
-        onConnectClick = viewModel::onConnectClick,
+        onConnectClick = {
+            if (state.connectionState == ConnectionState.DISCONNECTED) {
+                requestConnect()
+            } else {
+                viewModel.onConnectClick()
+            }
+        },
         onIpCardClick = viewModel::onIpCardClick,
         onPingRefreshClick = viewModel::onPingRefreshClick,
         modifier = modifier
