@@ -17,6 +17,7 @@ import com.example.vipian.core.constants.Dimens
 import com.example.vipian.core.model.ConnectionState
 import com.example.vipian.ui.screens.home.components.ConnectionStatusText
 import com.example.vipian.ui.screens.home.components.IpInfoRow
+import com.example.vipian.ui.screens.home.components.StatusDetails
 import com.example.vipian.ui.screens.home.components.VpnConnectButton
 
 /** Главный экран: получает ViewModel и подписывается на её состояние. */
@@ -70,6 +71,12 @@ private fun HomeContent(
             Spacer(modifier = Modifier.height(Dimens.SpacingL))
 
             ConnectionStatusText(connectionState = state.connectionState)
+
+            StatusDetails(
+                error = state.error,
+                session = state.session,
+                isConnected = state.connectionState == ConnectionState.CONNECTED
+            )
         }
 
         IpInfoRow(

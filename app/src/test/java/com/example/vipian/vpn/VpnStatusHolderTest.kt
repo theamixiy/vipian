@@ -1,10 +1,12 @@
 package com.example.vipian.vpn
 
 import com.example.vipian.core.model.ConnectionState
+import com.example.vipian.core.model.VpnError
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Проверяем начальное состояние и обновление общего табло VPN. */
+/** Проверяем состояние, адрес сервера и ошибки на общем табло. */
 class VpnStatusHolderTest {
 
     @Test
@@ -17,5 +19,30 @@ class VpnStatusHolderTest {
         val holder = VpnStatusHolder()
         holder.update(ConnectionState.CONNECTED)
         assertEquals(ConnectionState.CONNECTED, holder.state.value)
+    }
+
+    @Test
+    fun `в начале нет ни адреса сервера, ни ошибки`() {
+        val holder = VpnStatusHolder()
+        assertNull(holder.serverAddress.value)
+        assertNull(holder.error.value)
+    }
+
+    @Test
+    fun `адрес сервера запоминается и стирается`() {
+        val holder = VpnStatusHolder()
+        holder.setServerAddress("203.0.113.10")
+        assertEquals("203.0.113.10", holder.serverAddress.value)
+        holder.setServerAddress(null)
+        assertNull(holder.serverAddress.value)
+    }
+
+    @Test
+    fun `ошибка публикуется и стирается`() {
+        val holder = VpnStatusHolder()
+        holder.reportError(VpnError.CORE_START_FAILED)
+        assertEquals(VpnError.CORE_START_FAILED, holder.error.value)
+        holder.clearError()
+        assertNull(holder.error.value)
     }
 }

@@ -6,9 +6,12 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import com.example.vipian.R
 import com.example.vipian.core.model.ConnectionState
+import com.example.vipian.core.model.SessionStats
+import com.example.vipian.core.model.VpnError
 import com.example.vipian.data.source.TestVlessSource
 import com.example.vipian.data.vless.XrayConfigBuilder
 import com.example.vipian.domain.model.VlessConfig
@@ -19,12 +22,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import javax.inject.Inject
 
-/** VPN-сервис: создаёт TUN, запускает Xray и корректно всё останавливает. */
+/** VPN-сервис: создаёт TUN, запускает Xray и собирает статистику сессии. */
 @AndroidEntryPoint
 class FastikVpnService : VpnService() {
 
@@ -38,6 +44,7 @@ class FastikVpnService : VpnService() {
 
     private var startJob: Job? = null
     private var stopJob: Job? = null
+    private var statsJob: Job? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private var activeConfig: VlessConfig? = null
 
@@ -53,29 +60,49 @@ class FastikVpnService : VpnService() {
     private fun startTunnel() {
         if (startJob?.isActive == true || tunInterface != null) return
 
+        statusHolder.clearError()
         statusHolder.update(ConnectionState.CONNECTING)
         showForegroundNotification()
 
         startJob = serviceScope.launch {
             try {
-                val vless = vlessSource.getConfig().getOrThrow()
+                val vless = vlessSource.getConfig().getOrElse {
+                    throw VpnStartException(VpnError.INVALID_SERVER_LINK, it)
+                }
                 activeConfig = vless
-                val configJson = configBuilder.build(vless)
 
-                val tun = createTunnelBuilder().establish()
-                    ?: throw IllegalStateException("Система не создала туннель")
-                tunInterface = tun
-
-                withContext(Dispatchers.IO) {
-                    xrayCore.start(configJson, tun.fd)
+                val configJson = runCatching { configBuilder.build(vless) }.getOrElse {
+                    throw VpnStartException(VpnError.INVALID_SERVER_LINK, it)
                 }
 
+                val tun = runCatching { createTunnelBuilder().establish() }.getOrNull()
+                    ?: throw VpnStartException(VpnError.TUNNEL_NOT_CREATED)
+                tunInterface = tun
+
+                try {
+                    withContext(Dispatchers.IO) {
+                        xrayCore.start(configJson, tun.fd)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw VpnStartException(VpnError.CORE_START_FAILED, e)
+                }
+
+                statusHolder.setServerAddress(vless.address)
                 statusHolder.update(ConnectionState.CONNECTED)
                 Log.i(TAG, "VPN включён")
+                startStatsLoop()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Не удалось включить VPN: ${redact(e.message)}")
+                val error = (e as? VpnStartException)?.error ?: VpnError.UNKNOWN
+                Log.e(
+                    TAG,
+                    "Не удалось включить VPN (${error.name}): " +
+                        redact(e.cause?.message ?: e.message)
+                )
+                statusHolder.reportError(error)
                 stopTunnel()
             }
         }
@@ -123,16 +150,56 @@ class FastikVpnService : VpnService() {
         startJob = null
 
         stopJob = serviceScope.launch {
+            statsJob?.cancelAndJoin()
+            statsJob = null
+
             withContext(Dispatchers.IO) { xrayCore.stop() }
             Log.i(TAG, "Остановка: ядро остановлено")
 
             closeTunnel()
             Log.i(TAG, "Остановка: карта закрыта")
             activeConfig = null
+            statusHolder.setServerAddress(null)
+            statusHolder.resetSession()
             statusHolder.update(ConnectionState.DISCONNECTED)
 
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
+        }
+    }
+
+    private fun startStatsLoop() {
+        statsJob?.cancel()
+
+        statsJob = serviceScope.launch {
+            val startedAt = SystemClock.elapsedRealtime()
+            var lastTick = startedAt
+            var totalUpload = 0L
+            var totalDownload = 0L
+
+            while (isActive) {
+                delay(STATS_INTERVAL_MS)
+
+                val now = SystemClock.elapsedRealtime()
+                val raw = withContext(Dispatchers.IO) { xrayCore.queryTraffic() }
+                val delta = TrafficStatsParser.parse(raw)
+
+                val intervalMs = (now - lastTick).coerceAtLeast(1)
+                lastTick = now
+
+                totalUpload += delta.uploadBytes
+                totalDownload += delta.downloadBytes
+
+                statusHolder.updateSession(
+                    SessionStats(
+                        uploadBytes = totalUpload,
+                        downloadBytes = totalDownload,
+                        uploadSpeed = delta.uploadBytes * 1000 / intervalMs,
+                        downloadSpeed = delta.downloadBytes * 1000 / intervalMs,
+                        elapsedSeconds = (now - startedAt) / 1000
+                    )
+                )
+            }
         }
     }
 
@@ -166,6 +233,8 @@ class FastikVpnService : VpnService() {
         serviceScope.cancel()
         xrayCore.stop()
         closeTunnel()
+        statusHolder.setServerAddress(null)
+        statusHolder.resetSession()
         statusHolder.update(ConnectionState.DISCONNECTED)
         Log.i(TAG, "Сервис уничтожен")
         super.onDestroy()
@@ -186,8 +255,8 @@ class FastikVpnService : VpnService() {
         private const val TUN_PREFIX_V6 = 126
         private const val DNS_PRIMARY = "1.1.1.1"
         private const val DNS_SECONDARY = "8.8.8.8"
-
         private const val EXCLUDE_SELF = true
+        private const val STATS_INTERVAL_MS = 1_000L
 
         fun startIntent(context: Context): Intent =
             Intent(context, FastikVpnService::class.java).setAction(ACTION_START)
